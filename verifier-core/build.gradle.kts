@@ -133,6 +133,26 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.json)
     testImplementation(libs.kotlin.coroutines.test)
+    testImplementation(libs.bouncycastle.bcpkix)
+    testImplementation(libs.ktor.client.mock)
+}
+
+// Test diagnostics: show every test result, full stack traces and the Multipaz version under test,
+// and tell the regression tests where to write per-test failure reports
+// (build/test-diagnostics/<TestClass>/<test>.txt).
+tasks.withType<Test>().configureEach {
+    systemProperty("verifier.test.multipazVersion", libs.versions.multipaz.get())
+    systemProperty(
+        "verifier.test.diagnosticsDir",
+        layout.buildDirectory.dir("test-diagnostics").get().asFile.absolutePath
+    )
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
 }
 
 // Dokka generation

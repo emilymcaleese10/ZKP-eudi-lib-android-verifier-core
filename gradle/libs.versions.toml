@@ -21,6 +21,7 @@ sonarqube = "6.3.1.5724"
 mockk = "1.14.5"
 kotlin-coroutines-test = "1.10.2"
 json = "20250517"
+bouncycastle = "1.81"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -39,6 +40,10 @@ ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "k
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 json = { module = "org.json:json", version.ref = "json" }
 kotlin-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlin-coroutines-test" }
+# Test-only: lets the regression fixtures build X.509 certificates without using Multipaz APIs
+bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+# Test-only: serves status-list tokens from memory in the status-resolution regression tests
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 
 [plugins]
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
