@@ -125,6 +125,10 @@ object MdocFixtures {
         sessionTranscript: ByteArray,
     ): ByteArray = deviceResponse(listOf(document), sessionTranscript)
 
+    /** One Document (the element of DeviceResponse.documents) as CBOR bytes, e.g. for MdocDocument.fromDataItem. */
+    fun documentBytes(spec: DocumentSpec, sessionTranscript: ByteArray): ByteArray =
+        document(spec, sessionTranscript).EncodeToBytes()
+
     /** CBOR diagnostic notation, for test logs and failure reports. */
     fun diagnostics(bytes: ByteArray): String =
         runCatching { CBORObject.DecodeFromBytes(bytes).toString() }
@@ -291,11 +295,13 @@ object MdocFixtures {
             .Add(ByteArray(0))
             .Add(payload)
             .EncodeToBytes()
-        val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        // Android has no SHA256withECDSAinP1363Format, so sign in DER and convert to raw r||s.
+        val derSignature = Signature.getInstance("SHA256withECDSA").run {
             initSign(signingKey)
             update(sigStructure)
             sign()
         }
+        val signature = derToRawEcdsa(derSignature)
         if (corruptSignature) signature[signature.size / 2] = (signature[signature.size / 2].toInt() xor 0x01).toByte()
         return CBORObject.NewArray()
             .Add(protectedBytes)
@@ -315,6 +321,34 @@ object MdocFixtures {
     private fun tag24(bytes: ByteArray): CBORObject = CBORObject.FromObjectAndTag(bytes, 24)
 
     private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    /**
+     * Converts a DER ECDSA signature, SEQUENCE { INTEGER r, INTEGER s }, to raw r || s with each
+     * value left-padded to 32 bytes (P-256). Short-form lengths, plus the 0x81 long form for the
+     * sequence, are handled.
+     */
+    private fun derToRawEcdsa(der: ByteArray): ByteArray {
+        var pos = 0
+        fun readByte(): Int = der[pos++].toInt() and 0xFF
+        fun readLength(): Int {
+            val first = readByte()
+            if (first < 0x80) return first
+            require(first == 0x81) { "unsupported DER length form: $first" }
+            return readByte()
+        }
+        fun readInteger(): BigInteger {
+            require(readByte() == 0x02) { "expected DER INTEGER" }
+            val length = readLength()
+            val value = der.copyOfRange(pos, pos + length)
+            pos += length
+            return BigInteger(1, value)
+        }
+        require(readByte() == 0x30) { "DER ECDSA signature must start with SEQUENCE" }
+        readLength()
+        val r = readInteger()
+        val s = readInteger()
+        return r.toFixedBytes(32) + s.toFixedBytes(32)
+    }
 
     private fun BigInteger.toFixedBytes(size: Int): ByteArray {
         val raw = toByteArray()
