@@ -41,12 +41,21 @@ class DeviceRequest(
  * @property docType The type of document being requested.
  * @property itemsRequest The map of namespaces to data element identifiers and their intent to retain.
  * @property readerAuthCertificate The certificate used for reader authentication, if available.
+ * @property zkProof The zero-knowledge proof request for this document, or null for a normal mdoc request.
  */
 data class DocRequest(
     val docType: DocType,
     var itemsRequest: ItemsRequest,
-    var readerAuthCertificate: X509Certificate?
+    var readerAuthCertificate: X509Certificate?,
+    val zkProof: ZkProofRequest? = null,
 )
+
+/**
+ * Requests a zero-knowledge proof instead of (or in addition to) the full mdoc document.
+ *
+ * @property required Whether the holder must answer with a ZK proof. Maps to `ZkRequest.zkRequired`.
+ */
+data class ZkProofRequest(val required: Boolean = true)
 
 /**
  * Type alias for the items request map structure.

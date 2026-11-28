@@ -16,19 +16,24 @@
 
 package eu.europa.ec.eudi.verifier.core.transfer
 
+import eu.europa.ec.eudi.verifier.core.zkp.ZkConfig
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethodBle
+import org.multipaz.mdoc.zkp.ZkSystemRepository
+import kotlin.time.Duration
 
 /**
  * Configuration for the transfer process between verifier and holder devices.
  * Defines the available engagement methods and their associated connection methods.
  *
  * @property engagementMethods Map of engagement methods to their supported connection methods.
+ * @property zkConfig The zero-knowledge proof configuration, or null when ZK is disabled.
  */
 class TransferConfig private constructor(
     val engagementMethods: Map<EngagementMethod, List<MdocConnectionMethod>>,
     val bleUseL2CAP: Boolean,
-    val bleClearCache: Boolean
+    val bleClearCache: Boolean,
+    val zkConfig: ZkConfig?,
 ) {
 
     /**
@@ -54,6 +59,7 @@ class TransferConfig private constructor(
         private val engagementMethods = mutableMapOf<EngagementMethod, List<MdocConnectionMethod>>()
         private var bleUseL2CAP: Boolean = false
         private var bleClearCache: Boolean = false
+        private var zkConfig: ZkConfig? = null
 
         /**
          * Adds an engagement method with its supported connection methods.
@@ -102,6 +108,20 @@ class TransferConfig private constructor(
         }
 
         /**
+         * Enables zero-knowledge proof verification.
+         * When not called, ZK is disabled and [TransferConfig.zkConfig] is null.
+         *
+         * @param zkSystemRepository The repository of ZK systems used to advertise and verify proofs.
+         * @param freshnessTolerance The maximum accepted age of a ZK proof. Must be positive.
+         */
+        fun configureZkp(
+            zkSystemRepository: ZkSystemRepository,
+            freshnessTolerance: Duration = ZkConfig.DEFAULT_FRESHNESS_TOLERANCE,
+        ) = apply {
+            zkConfig = ZkConfig(zkSystemRepository, freshnessTolerance)
+        }
+
+        /**
          * Builds a [TransferConfig] instance with the current configuration.
          * @return A new [TransferConfig] instance.
          * @throws IllegalStateException if no engagement methods are configured,
@@ -133,7 +153,8 @@ class TransferConfig private constructor(
             return TransferConfig(
                 engagementMethods.toMap(),
                 bleUseL2CAP = bleUseL2CAP,
-                bleClearCache = bleClearCache
+                bleClearCache = bleClearCache,
+                zkConfig = zkConfig
             )
         }
     }

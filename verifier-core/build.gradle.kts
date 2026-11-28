@@ -97,6 +97,8 @@ android {
     sourceSets.getByName("test").apply {
         res.setSrcDirs(files("resources"))
     }
+    sourceSets.getByName("test").java.srcDir("src/sharedTest/java")
+    sourceSets.getByName("androidTest").java.srcDir("src/sharedTest/java")
 
     packaging {
         resources {
@@ -116,6 +118,7 @@ dependencies {
     implementation(libs.com.upokecenter.cbor)
     api(libs.multipaz.android)
     implementation(libs.multipaz.android.legacy)
+    implementation(libs.multipaz.longfellow.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
@@ -128,6 +131,10 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.com.upokecenter.cbor)
+    androidTestImplementation(libs.bouncycastle.bcpkix)
+    androidTestImplementation(libs.kotlin.coroutines.test)
+    androidTestImplementation(kotlin("test"))
 
     testImplementation(kotlin("test"))
     testImplementation(libs.mockk)

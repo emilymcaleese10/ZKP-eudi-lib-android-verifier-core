@@ -95,11 +95,26 @@ interface Response
  *
  * @property deviceResponse The parsed device response object.
  * @property deviceResponseBytes The raw bytes of the device response.
+ * @property zkResults The results of verifying zero-knowledge proofs in the response.
  */
 class DeviceResponse(
     val deviceResponse: DeviceResponseParser.DeviceResponse,
-    val deviceResponseBytes: ByteArray
+    val deviceResponseBytes: ByteArray,
+    val zkResults: List<ZkVerificationResult> = emptyList(),
 ) : Response {
+
+    /**
+     * Determines how claims for [docType] were obtained.
+     *
+     * @return [PresentationRoute.ZK_PROOF] if a ZK result exists for [docType],
+     * [PresentationRoute.FULL_DOCUMENT] if the device response contains it,
+     * otherwise [PresentationRoute.NONE].
+     */
+    fun routeFor(docType: DocType): PresentationRoute = when {
+        zkResults.any { it.docType == docType } -> PresentationRoute.ZK_PROOF
+        deviceResponse.documents.any { it.docType == docType } -> PresentationRoute.FULL_DOCUMENT
+        else -> PresentationRoute.NONE
+    }
 
     val documentsClaims: List<DocumentClaims> by lazy {
         // Iterate through each Document provided by the DeviceResponseParser

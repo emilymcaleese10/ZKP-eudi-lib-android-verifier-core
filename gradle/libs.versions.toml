@@ -32,6 +32,7 @@ androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 multipaz-android = { module = "org.multipaz:multipaz-android", version.ref = "multipaz" }
 multipaz-android-legacy = { module = "org.multipaz:multipaz-android-legacy", version.ref = "multipaz" }
+multipaz-longfellow-android = { module = "org.multipaz:multipaz-longfellow-android", version.ref = "multipaz" }
 eudi-lib-kmp-statium = { module = "eu.europa.ec.eudi:eudi-lib-kmp-statium-android", version.ref = "eudi-lib-kmp-statium" }
 nimbus-jose = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus-jose" }
 com-upokecenter-cbor = { module = "com.upokecenter:cbor", version.ref = "cbor-version" }
