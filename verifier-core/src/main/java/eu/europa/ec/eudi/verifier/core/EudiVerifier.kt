@@ -24,11 +24,11 @@ import eu.europa.ec.eudi.verifier.core.transfer.TransferManagerFactory
 import eu.europa.ec.eudi.verifier.core.trust.DocumentTrust
 import eu.europa.ec.eudi.verifier.core.trust.isDocumentTrusted
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.X509Cert
 import org.multipaz.mdoc.response.DeviceResponseParser
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.trustmanagement.TrustManager
-import org.multipaz.trustmanagement.TrustManagerLocal
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.trustmanagement.TrustResult
 import java.security.cert.X509Certificate
@@ -150,18 +150,23 @@ interface EudiVerifier : TransferManagerFactory, DocumentStatusResolver, Documen
 
             val loggerToUse = (this@Builder.logger ?: Logger(config)).also {
                 MultipazLogger.logPrinter = LogPrinterImpl(it)
+                // Multipaz 0.101 turned its debug logs off by default (0.93 had them on).
+                // Forward them whenever this verifier is configured for debug logging.
+                MultipazLogger.isDebugEnabled = config.logLevel >= Logger.LEVEL_DEBUG
             }
 
             val certificatesToUse = certificates ?: runBlocking {
                 certificatesProvider?.getCertificates()
             } ?: emptyList()
 
-            val trustManager = TrustManagerLocal(
+            // Multipaz 0.101 replaced TrustManagerLocal with the TrustManager class (same
+            // storage-backed behaviour; duplicate certificates still throw).
+            val trustManager = TrustManager(
                 storage = EphemeralStorage(),
                 identifier = "EudiVerifier",
             ).apply {
                 certificatesToUse.forEach { cert ->
-                    val customCert = X509Cert(cert.encoded)
+                    val customCert = X509Cert(ByteString(cert.encoded))
                     runBlocking {
                         addX509Cert(
                             certificate = customCert,

@@ -28,8 +28,10 @@ import eu.europa.ec.eudi.verifier.core.logging.e
 import eu.europa.ec.eudi.verifier.core.request.DeviceRequest
 import eu.europa.ec.eudi.verifier.core.request.Request
 import eu.europa.ec.eudi.verifier.core.response.DeviceResponse
+import kotlinx.coroutines.runBlocking
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.request.DeviceRequestGenerator
 import org.multipaz.mdoc.response.DeviceResponseParser
@@ -98,11 +100,15 @@ class TransferManagerImpl(
         override fun onResponseReceived(deviceResponseBytes: ByteArray) {
 
             verificationHelper?.let { verification ->
-                val parser = DeviceResponseParser(deviceResponseBytes, verification.sessionTranscript)
-                parser.setEphemeralReaderKey(verification.eReaderKey)
                 try {
+                    // Multipaz 0.101: the reader key is passed as an AsymmetricKey (it is only
+                    // used for MAC device authentication) and parse() is a suspend function.
+                    // runBlocking keeps the previous synchronous behaviour: the event below is
+                    // delivered before stopSession() detaches the listener.
+                    val parser = DeviceResponseParser(deviceResponseBytes, verification.sessionTranscript)
+                        .setEphemeralReaderKey(AsymmetricKey.anonymous(verification.eReaderKey))
                     val deviceResponse = DeviceResponse(
-                        parser.parse(),
+                        runBlocking { parser.parse() },
                         deviceResponseBytes
                     )
                     logger?.d(TAG, "ResponseReceived ${Cbor.toDiagnostics(deviceResponseBytes)}")
@@ -170,16 +176,20 @@ class TransferManagerImpl(
         // Use DeviceRequestGenerator to generate a DeviceRequest bytes
         // then send it using verificationHelper.sendRequest()
         verificationHelper?.let { verification ->
+            // Multipaz 0.101: addDocumentRequest is a suspend function (runBlocking keeps the
+            // previous synchronous behaviour).
             val requestGenerator = DeviceRequestGenerator(verification.sessionTranscript).apply {
-                request.docRequests.forEach { doc ->
-                    addDocumentRequest(
-                        docType = doc.docType,
-                        itemsToRequest = doc.itemsRequest,
-                        readerKeyCertificateChain = null,
-                        requestInfo = null,
-                        readerKey = null,
-                        signatureAlgorithm = Algorithm.UNSET
-                    )
+                runBlocking {
+                    request.docRequests.forEach { doc ->
+                        addDocumentRequest(
+                            docType = doc.docType,
+                            itemsToRequest = doc.itemsRequest,
+                            readerKeyCertificateChain = null,
+                            requestInfo = null,
+                            readerKey = null,
+                            signatureAlgorithm = Algorithm.UNSET
+                        )
+                    }
                 }
             }
             val deviceRequestBytes = requestGenerator.generate()

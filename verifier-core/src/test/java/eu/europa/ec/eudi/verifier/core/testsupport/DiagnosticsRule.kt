@@ -87,7 +87,7 @@ class DiagnosticsRule : TestWatcher() {
             description.methodName.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(150) + ".txt"
         )
         runCatching {
-            file.parentFile.mkdirs()
+            file.parentFile?.mkdirs()
             file.writeText(report)
             println("----- FAILED; diagnostics written to ${file.absolutePath}")
         }.onFailure {

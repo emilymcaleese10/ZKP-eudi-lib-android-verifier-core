@@ -157,7 +157,12 @@ class DocumentTrustRegressionTest {
         val result = verifier.isDocumentTrusted(responseSignedBy(issuer.documentSigner).document(), afterExpiry)
 
         assertFalse(result.isTrusted)
-        assertTrue(result.error?.message.orEmpty().contains("no longer valid"), "error: ${result.error}")
+        // Wording differs by version: 0.93 "Certificate is no longer valid", 0.101
+        // X509CertChainValidationException.Expired "certificate is expired at ...".
+        assertTrue(
+            Regex("no longer valid|is expired").containsMatchIn(result.error?.message.orEmpty()),
+            "expected an expiry error, got: ${result.error}"
+        )
         assertNotNull(result.trustChain, "chain could be built, only validation failed")
     }
 
@@ -168,7 +173,25 @@ class DocumentTrustRegressionTest {
         val result = verifier.isDocumentTrusted(responseSignedBy(issuer.documentSigner).document(), beforeValidity)
 
         assertFalse(result.isTrusted)
-        assertTrue(result.error?.message.orEmpty().contains("not yet valid"), "error: ${result.error}")
+        // Wording differs by version: 0.93 "Certificate is not yet valid", 0.101
+        // X509CertChainValidationException.NotYetValid "certificate is not valid before ...".
+        assertTrue(
+            Regex("not yet valid|not valid before").containsMatchIn(result.error?.message.orEmpty()),
+            "expected a not-yet-valid error, got: ${result.error}"
+        )
+    }
+
+    @Test
+    fun `document signer from another country than its CA is still trusted`() = runTest {
+        // Multipaz 0.101 can enforce ISO 18013-5 2nd ed. clause 12.8.3 (the DS countryName must
+        // equal the IACA's), but only for IACA trust points or when a docType is passed to verify.
+        // The builder adds plain X.509 trust points and isDocumentTrusted passes no docType, so
+        // the rule is not applied, matching 0.93. If this starts failing, something switched those
+        // rules on (for example a docType passed for ZK verification, or VICAL trust lists).
+        val foreignSigner = TestPki.createDocumentSigner(issuer.ca, commonName = "Foreign DS", country = "FC")
+        val verifier = verifier { trustedCertificates(listOf(issuer.ca.certificate)) }
+        val result = verifier.isDocumentTrusted(responseSignedBy(foreignSigner).document(), checkTime)
+        assertTrue(result.isTrusted, "error: ${result.error}")
     }
 
     @Test

@@ -12,7 +12,12 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17) ANDROID_HOME=~/Library/Android/
 ./gradlew :verifier-core:testDebugUnitTest --tests '*AgeVerificationEndToEndTest'   # quick smoke test
 ```
 
-Baseline on 2026-11-26 with Multipaz 0.93.0: 103 tests per variant (32 existing + 71 regression), 0 failures.
+Baselines (tests per variant, debug and release):
+
+| Date | Multipaz | Tests | Failures | Notes |
+|---|---|---|---|---|
+| 2026-11-26 | 0.93.0 | 103 (32 existing + 71 regression) | 0 | Library code unchanged |
+| 2026-11-26 | 0.101.0 | 104 | 0 | After the bump; +1 test for the 0.101 IACA country rule |
 
 ## How they work
 
@@ -54,11 +59,27 @@ and after a change shows where the behaviour changed.
 | `LoggingBridgeRegressionTest` | Multipaz logs reach the library logger; level filtering and splitting | `Logger.isDebugEnabled` defaults to `false` |
 | `MdocFixturesSelfTest` | The fixtures themselves are ISO-shaped | (checks the test data, not the library) |
 
-## Expected differences after the upgrade
+## What the 0.93 → 0.101 upgrade changed
 
-- `LoggingBridgeRegressionTest > builder routes Multipaz debug logs to the library logger` will
-  fail on 0.101 unless `EudiVerifier.Builder.build()` sets `org.multipaz.util.Logger.isDebugEnabled`
-  (for example from `config.logLevel >= Logger.LEVEL_DEBUG`). The failure message says this.
+The first run on 0.101 failed 2 tests, both in `DocumentTrustRegressionTest`. The trust decision
+was unchanged, but expired and not-yet-valid certificates are now reported as
+`X509CertChainValidationException.Expired`/`NotYetValid` with new wording. Those tests now
+accept either version's wording.
+
+Things to keep in mind:
+
+- `EudiVerifier.Builder.build()` sets `org.multipaz.util.Logger.isDebugEnabled` from
+  `config.logLevel` (0.101 defaults it to `false`). `LoggingBridgeRegressionTest` checks this.
+- `TransferManagerImpl` calls the now-`suspend` parser and request generator inside
+  `runBlocking`, so events stay synchronous. ZK proof verification is much heavier, so move that
+  work onto a background dispatcher when it is added. `CapturingTransferListener` already
+  tolerates asynchronous events.
+- `DocumentTrustRegressionTest > document signer from another country…` pins that the new
+  ISO 18013-5 2nd ed. IACA country/state checks are **not** applied (no `docType` is passed and
+  trust points are not marked IACA).
+
+## Known issues
+
 - `DocumentTrustRegressionTest > KNOWN BUG - issuer info is empty…` pins an existing bug:
   `IssuerInfo` looks up `subject.components["CN"]`, but Multipaz keys components by OID, so issuer
   info is always empty. If the bug is fixed, update the expected value in that test.
