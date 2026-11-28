@@ -25,17 +25,23 @@ import com.android.identity.android.mdoc.transport.DataTransportOptions
 import eu.europa.ec.eudi.verifier.core.logging.Logger
 import eu.europa.ec.eudi.verifier.core.logging.d
 import eu.europa.ec.eudi.verifier.core.logging.e
+import eu.europa.ec.eudi.verifier.core.logging.i
 import eu.europa.ec.eudi.verifier.core.request.DeviceRequest
-import eu.europa.ec.eudi.verifier.core.request.Request
+import eu.europa.ec.eudi.verifier.core.request.DeviceRequestEncoder
 import eu.europa.ec.eudi.verifier.core.response.DeviceResponse
+import eu.europa.ec.eudi.verifier.core.zkp.ZkProofVerifier
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.multipaz.cbor.Cbor
-import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
-import org.multipaz.mdoc.request.DeviceRequestGenerator
 import org.multipaz.mdoc.response.DeviceResponseParser
 import org.multipaz.mdoc.role.MdocRole
+import org.multipaz.trustmanagement.TrustManagerInterface
 import java.util.concurrent.Executor
 
 class TransferManagerImpl(
@@ -46,8 +52,16 @@ class TransferManagerImpl(
         VerificationHelper.Builder(ctx, listener, executor)
             .setDataTransportOptions(options)
             .build()
-    }
+    },
+    /** Checks the issuer certificate of ZK proofs. Null: ZK results report issuerTrusted = false. */
+    private val trustManager: TrustManagerInterface? = null,
+    /** Where ZK proofs are verified. Proof verification is heavy, so never the main thread. */
+    zkDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Where the ZK ResponseReceived event is delivered. Null: the context's main executor. */
+    private val zkEventExecutor: Executor? = null,
 ) : TransferManager {
+
+    private val zkScope = CoroutineScope(SupervisorJob() + zkDispatcher)
 
     private var transferEventListener : TransferEvent.Listener? = null
 
@@ -107,14 +121,16 @@ class TransferManagerImpl(
                     // delivered before stopSession() detaches the listener.
                     val parser = DeviceResponseParser(deviceResponseBytes, verification.sessionTranscript)
                         .setEphemeralReaderKey(AsymmetricKey.anonymous(verification.eReaderKey))
-                    val deviceResponse = DeviceResponse(
-                        runBlocking { parser.parse() },
-                        deviceResponseBytes
-                    )
+                    val parsed = runBlocking { parser.parse() }
                     logger?.d(TAG, "ResponseReceived ${Cbor.toDiagnostics(deviceResponseBytes)}")
-                    transferEventListener?.onEvent(
-                        TransferEvent.ResponseReceived(deviceResponse)
-                    )
+                    if (parsed.zkDocuments.isEmpty()) {
+                        // Normal mdoc route: unchanged, delivered synchronously before stopSession().
+                        transferEventListener?.onEvent(
+                            TransferEvent.ResponseReceived(DeviceResponse(parsed, deviceResponseBytes))
+                        )
+                    } else {
+                        verifyZkResponse(parsed, deviceResponseBytes, verification.sessionTranscript)
+                    }
                 } catch (e: Exception) {
                     onError(e)
                 }
@@ -173,26 +189,24 @@ class TransferManagerImpl(
 
     override fun sendRequest(request: DeviceRequest) {
         logger?.d(TAG, "About to send Document Request")
-        // Use DeviceRequestGenerator to generate a DeviceRequest bytes
-        // then send it using verificationHelper.sendRequest()
         verificationHelper?.let { verification ->
-            // Multipaz 0.101: addDocumentRequest is a suspend function (runBlocking keeps the
-            // previous synchronous behaviour).
-            val requestGenerator = DeviceRequestGenerator(verification.sessionTranscript).apply {
-                runBlocking {
-                    request.docRequests.forEach { doc ->
-                        addDocumentRequest(
-                            docType = doc.docType,
-                            itemsToRequest = doc.itemsRequest,
-                            readerKeyCertificateChain = null,
-                            requestInfo = null,
-                            readerKey = null,
-                            signatureAlgorithm = Algorithm.UNSET
-                        )
-                    }
-                }
+            // Non-ZK requests keep the previous bytes; ZK requests use the new Multipaz format
+            // the wallet accepts (see DeviceRequestEncoder). runBlocking keeps sendRequest synchronous.
+            val wantsZk = request.docRequests.any { it.zkProof != null }
+            // Only read zkConfig when a proof is requested, so the non-ZK path touches nothing new.
+            val zkConfig = if (wantsZk) config.zkConfig else null
+            val deviceRequestBytes = try {
+                runBlocking { DeviceRequestEncoder.encode(request, verification.sessionTranscript, zkConfig) }
+            } catch (e: IllegalStateException) {
+                logger?.e(TAG, "Cannot build request: ${e.message}", e)
+                transferEventListener?.onEvent(TransferEvent.Error(e))
+                return
             }
-            val deviceRequestBytes = requestGenerator.generate()
+            if (wantsZk) {
+                val specs = zkConfig?.zkSystemRepository?.getAllZkSystemSpecs().orEmpty()
+                logger?.i(ZKP_TAG, "ZK request: docTypes=${request.docRequests.filter { it.zkProof != null }.map { it.docType }}, " +
+                    "required=${request.docRequests.mapNotNull { it.zkProof?.required }}, specs=${specs.map { it.id }}")
+            }
             logger?.d(TAG, "Request Doc ${Cbor.toDiagnostics(deviceRequestBytes)}")
             verification.sendRequest(deviceRequestBytes)
             transferEventListener?.onEvent(TransferEvent.RequestSent)
@@ -206,6 +220,47 @@ class TransferManagerImpl(
         transferEventListener = null
     }
 
+    /**
+     * ZK route: verifies every ZK document off the main thread and delivers one
+     * [TransferEvent.ResponseReceived] (or [TransferEvent.Error]) on [zkEventExecutor].
+     * The listener and session transcript are captured first, because the caller runs
+     * stopSession() right after this returns, which clears both.
+     */
+    private fun verifyZkResponse(
+        parsed: DeviceResponseParser.DeviceResponse,
+        deviceResponseBytes: ByteArray,
+        sessionTranscriptBytes: ByteArray,
+    ) {
+        val listener = transferEventListener
+        val zkConfig = config.zkConfig
+        if (zkConfig == null) {
+            listener?.onEvent(TransferEvent.Error(IllegalStateException("Response contains ZK proofs but ZK is not configured")))
+            return
+        }
+        val executor = zkEventExecutor ?: context.mainExecutor()
+        val verifier = ZkProofVerifier(zkConfig, trustManager)
+        val sessionTranscript = Cbor.decode(sessionTranscriptBytes)
+        logger?.i(ZKP_TAG, "ZK response: ${parsed.zkDocuments.size} ZK document(s), ${parsed.documents.size} full document(s); verifying")
+        zkScope.launch {
+            val event = try {
+                val results = parsed.zkDocuments.map { zkDocument ->
+                    val started = System.nanoTime()
+                    verifier.verify(zkDocument, sessionTranscript).also { r ->
+                        val ms = (System.nanoTime() - started) / 1_000_000
+                        logger?.i(ZKP_TAG, "ZK verify ${r.docType} spec=${r.zkSystemSpecId}: proofValid=${r.proofValid}" +
+                            (r.proofError?.let { " ($it)" } ?: "") +
+                            ", issuerTrusted=${r.issuerTrusted}, fresh=${r.fresh} (timestamp=${r.timestamp}), ${ms} ms")
+                    }
+                }
+                TransferEvent.ResponseReceived(DeviceResponse(parsed, deviceResponseBytes, results))
+            } catch (e: Exception) {
+                logger?.e(ZKP_TAG, "ZK verification failed: ${e.message}", e)
+                TransferEvent.Error(e)
+            }
+            executor.execute { listener?.onEvent(event) }
+        }
+    }
+
     private fun Context.mainExecutor(): Executor {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             mainExecutor
@@ -215,6 +270,7 @@ class TransferManagerImpl(
     }
     companion object {
         private const val TAG = "TransferManager"
+        private const val ZKP_TAG = "ZKP"
         private const val RESPONSE = "response"
     }
 }

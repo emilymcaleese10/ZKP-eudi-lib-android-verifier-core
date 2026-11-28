@@ -18,6 +18,7 @@ package eu.europa.ec.eudi.verifier.core.transfer
 
 import android.content.Context
 import eu.europa.ec.eudi.verifier.core.logging.Logger
+import org.multipaz.trustmanagement.TrustManagerInterface
 
 /**
  * Factory interface for creating instances of [TransferManager].
@@ -47,7 +48,12 @@ interface TransferManagerFactory {
  *
  * @property context The Android application context.
  */
-class TransferManagerFactoryImpl(context: Context, private val logger: Logger) : TransferManagerFactory {
+class TransferManagerFactoryImpl(
+    context: Context,
+    private val logger: Logger,
+    /** Passed to each transfer manager to check the issuer of ZK proofs. */
+    private val trustManager: TrustManagerInterface? = null,
+) : TransferManagerFactory {
     private val context = context.applicationContext
 
     /**
@@ -57,7 +63,7 @@ class TransferManagerFactoryImpl(context: Context, private val logger: Logger) :
      * @return A new instance of [TransferManagerImpl].
      */
     override fun createTransferManager(config: TransferConfig): TransferManager {
-        return TransferManagerImpl(context, config, logger)
+        return TransferManagerImpl(context, config, logger, trustManager = trustManager)
     }
 
     /**
@@ -67,6 +73,6 @@ class TransferManagerFactoryImpl(context: Context, private val logger: Logger) :
      * @return A new instance of [TransferManagerImpl].
      */
     override fun createTransferManager(configure: TransferConfig.Builder.() -> Unit): TransferManager {
-        return TransferManagerImpl(context, TransferConfig(configure), logger)
+        return TransferManagerImpl(context, TransferConfig(configure), logger, trustManager = trustManager)
     }
 }

@@ -28,5 +28,5 @@ class EudiVerifierImpl internal constructor(
     override val logger: Logger,
     val documentStatusResolver: DocumentStatusResolver,
     override val trustManager: TrustManager
-) : EudiVerifier, TransferManagerFactory by TransferManagerFactoryImpl(context, logger),
+) : EudiVerifier, TransferManagerFactory by TransferManagerFactoryImpl(context, logger, trustManager),
     DocumentStatusResolver by documentStatusResolver

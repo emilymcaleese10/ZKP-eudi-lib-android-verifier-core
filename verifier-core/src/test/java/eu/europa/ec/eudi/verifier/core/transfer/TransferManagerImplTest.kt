@@ -166,6 +166,8 @@ class TransferManagerImplTest {
         val docRequest = mockk<DocRequest> {
             every { docType } returns "testDoc"
             every { itemsRequest } returns mapOf()
+            // ZK support reads DocRequest.zkProof; this strict mock must answer it (null = no ZK).
+            every { zkProof } returns null
         }
         val deviceRequest = DeviceRequest(listOf(docRequest))
         every { verificationHelper.sessionTranscript } returns sessionTranscript
@@ -175,9 +177,15 @@ class TransferManagerImplTest {
 
         every { verificationHelper.sendRequest(deviceRequestBytes) } just Runs
 
-        transferManager.sendRequest(deviceRequest)
+        try {
+            transferManager.sendRequest(deviceRequest)
 
-        verify { verificationHelper.sendRequest(deviceRequestBytes) }
-        verify { listener.onEvent(TransferEvent.RequestSent) }
+            verify { verificationHelper.sendRequest(deviceRequestBytes) }
+            verify { listener.onEvent(TransferEvent.RequestSent) }
+        } finally {
+            // Without this the constructor mock leaks into later test classes in the same JVM
+            // (every DeviceRequestGenerator.generate() then returns an empty map).
+            unmockkConstructor(DeviceRequestGenerator::class)
+        }
     }
 }
